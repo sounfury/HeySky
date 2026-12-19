@@ -1,0 +1,12 @@
+# 固定源码换行，保持第三方文件与发布包内容一致。
+* text=auto
+*.cs text eol=lf
+*.csproj text eol=lf
+*.xaml text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.dll binary
+*.onnx binary
+*.ico binary
+model/* -text
+licenses/* -text

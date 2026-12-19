@@ -1,0 +1,24 @@
+# 排除本机设置、编译产物、音频样本和临时文件。
+bin/
+obj/
+dist/
+publish/
+.vs/
+.idea/
+*.user
+*.suo
+*.pdb
+*.log
+*.tmp
+*.wav
+*.mp3
+*.pcm
+*.zip
+settings.txt
+settings.txt.new
+__pycache__/
+*.pyc
+.env
+.env.*
+Thumbs.db
+Desktop.ini

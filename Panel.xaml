@@ -1,0 +1,68 @@
+<!-- 唤醒工具主窗口，展示收音状态、快捷键和本地测试入口。 -->
+<Window x:Class="SkyPanel" x:ClassModifier="internal" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="嘿 Sky · 本地唤醒" Width="442" SizeToContent="Height"
+ ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen" Background="#F4F6FA" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#142740">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Height" Value="43"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="body" Background="{TemplateBinding Background}" CornerRadius="9" Padding="10,0"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="body" Property="Opacity" Value="0.84"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="body" Property="Opacity" Value="0.68"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="body" Property="Opacity" Value="0.45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <StackPanel Margin="23,21,23,19">
+  <DockPanel>
+   <Border DockPanel.Dock="Right" VerticalAlignment="Center" Background="#E3EBFF" CornerRadius="14" Padding="12,5"><TextBlock x:Name="State" Foreground="#214CB0" FontSize="12" Text="已暂停"/></Border>
+   <TextBlock FontSize="25" FontWeight="Bold" Text="嘿 Sky"/>
+  </DockPanel>
+  <TextBlock x:Name="ActivePhrase" FontSize="13" Foreground="#51617A" Margin="0,7,0,14" TextWrapping="Wrap"/>
+  <Border Background="White" CornerRadius="14" Padding="18,17">
+   <StackPanel>
+    <DockPanel Margin="0,0,0,8">
+     <Button x:Name="ResetPhrase" DockPanel.Dock="Right" Height="24" FontSize="12" Background="Transparent" Foreground="#205AD9" Content="恢复默认"/>
+     <TextBlock FontWeight="SemiBold" VerticalAlignment="Center" Text="唤醒词"/>
+    </DockPanel>
+    <DockPanel>
+     <Button x:Name="ApplyPhrase" Content="应用" DockPanel.Dock="Right" Margin="9,0,0,0" Height="36" Width="76" Background="#205AD9" Foreground="White"/>
+     <TextBox x:Name="Phrase" AutomationProperties.Name="唤醒词" Height="36" Background="#F5F7FB" BorderBrush="#D1DAED" VerticalContentAlignment="Center" Padding="9,0" ToolTip="可输入中文、英文或中英混合词，例如 小爱同学、Hey Jarvis、你好 Sky。"/>
+    </DockPanel>
+    <TextBlock x:Name="PhraseStatus" FontSize="12" TextWrapping="Wrap" Foreground="#586880" Margin="0,7,0,0" Text="支持中文和英文，例如「小爱同学」「Hello Sky」。"/>
+    <Border Height="1" Background="#E7ECF3" Margin="0,12,0,12"/>
+    <TextBlock Text="默认麦克风" FontSize="12" Foreground="#586880"/>
+    <TextBlock x:Name="Device" FontWeight="SemiBold" Margin="0,5,0,12" TextTrimming="CharacterEllipsis"/>
+    <ProgressBar x:Name="Meter" Height="5" BorderThickness="0" Background="#EDF1F7" Foreground="#268F77"/>
+    <TextBlock x:Name="Hint" FontSize="13" TextWrapping="Wrap" Foreground="#44556F" Margin="0,10,0,0" MinHeight="38" Text="当前未收音。可先点「只测试」，识别成功时仅播放提示音。"/>
+    <Border Height="1" Background="#E7ECF3" Margin="0,12,0,16"/>
+    <DockPanel Margin="0,0,0,12">
+     <ComboBox x:Name="Mode" DockPanel.Dock="Right" Width="178" Height="34" SelectedIndex="0" VerticalContentAlignment="Center" Padding="9,0">
+      <ComboBoxItem>任务栏图标</ComboBoxItem><ComboBoxItem>模拟按键</ComboBoxItem>
+     </ComboBox>
+     <TextBlock Text="唤起方式" VerticalAlignment="Center"/>
+    </DockPanel>
+    <Grid x:Name="Options">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="178"/></Grid.ColumnDefinitions>
+     <Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="12"/><RowDefinition Height="34"/></Grid.RowDefinitions>
+     <TextBlock Text="Skydive 快捷键" VerticalAlignment="Center"/>
+     <TextBox x:Name="Hotkey" Text="Ctrl+Shift+Space" IsReadOnly="True" Grid.Column="1" Background="#F5F7FB" BorderBrush="#DDE5F0" TextAlignment="Center" VerticalContentAlignment="Center" ToolTip="选中后按下新的组合键。按退格键恢复默认。"/>
+     <TextBlock Text="唤醒灵敏度" Grid.Row="2" VerticalAlignment="Center"/>
+     <ComboBox Grid.Row="2" Grid.Column="1" x:Name="Sensitivity" SelectedIndex="1" VerticalContentAlignment="Center" Padding="9,0">
+      <ComboBoxItem>低 · 减少误触</ComboBoxItem><ComboBoxItem>标准</ComboBoxItem><ComboBoxItem>高 · 更易唤醒</ComboBoxItem>
+     </ComboBox>
+    </Grid>
+    <CheckBox x:Name="Boot" Margin="0,18,0,0" FontSize="13" VerticalContentAlignment="Center" Content="登录 Windows 后自动在托盘监听"/>
+   </StackPanel>
+  </Border>
+  <Grid Margin="0,19,0,14">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="11"/><ColumnDefinition Width="124"/></Grid.ColumnDefinitions>
+   <Button x:Name="Go" Background="#205AD9" Foreground="White" Content="开始监听"/>
+   <Button x:Name="Try" Grid.Column="2" Background="#DFE8FC" Foreground="#204B9F" Content="只测试"/>
+  </Grid>
+  <Button x:Name="Launch" Margin="0,0,0,12" Background="#DFE8FC" Foreground="#204B9F" Content="直接唤起 Skydive（会开始收音）"/>
+  <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="#586880" LineHeight="20" Text="本地识别，不保存或上传录音。最小化可驻留托盘，关闭窗口即退出。已启动的 Skydive 需单独停止。"/>
+ </StackPanel>
+</Window>
