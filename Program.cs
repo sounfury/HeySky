@@ -30,7 +30,7 @@ internal static class Program
     }
 
     // ===== 私有方法 =====
-    private static int TaskLocate() => System.Threading.Tasks.Task.Run(Shortcut.CanLocateButton).GetAwaiter().GetResult()?0:1;
+    private static int TaskLocate() => System.Threading.Tasks.Task.Run(Shortcut.CanLocateWindow).GetAwaiter().GetResult()?0:1;
     private static int Check(string[] paths,string phrase)
     {
         try

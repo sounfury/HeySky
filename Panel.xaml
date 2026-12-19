@@ -40,7 +40,7 @@
     <Border Height="1" Background="#E7ECF3" Margin="0,12,0,16"/>
     <DockPanel Margin="0,0,0,12">
      <ComboBox x:Name="Mode" DockPanel.Dock="Right" Width="178" Height="34" SelectedIndex="0" VerticalContentAlignment="Center" Padding="9,0">
-      <ComboBoxItem>任务栏图标</ComboBoxItem><ComboBoxItem>模拟按键</ComboBoxItem>
+      <ComboBoxItem>直接唤起（游戏）</ComboBoxItem><ComboBoxItem>全局快捷键</ComboBoxItem>
      </ComboBox>
      <TextBlock Text="唤起方式" VerticalAlignment="Center"/>
     </DockPanel>

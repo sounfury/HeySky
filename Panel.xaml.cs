@@ -41,7 +41,8 @@ internal partial class SkyPanel : Window
                 var g=(KeyGesture)new KeyGestureConverter().ConvertFromInvariantString(settings[0])!;
                 if(Valid(g.Key,g.Modifiers)) Hotkey.Text=settings[0];
                 Sensitivity.SelectedIndex=Math.Clamp(int.Parse(settings[1]),0,2);
-                if(settings.Length>2 && settings[2]=="1") Mode.SelectedIndex=1;
+                // 原图标模式升级为直接唤起。仅明确选择快捷键时才发送按键。
+                if(settings.Length>2 && settings[2]=="keyboard") Mode.SelectedIndex=1;
                 if(settings.Length>3)
                 {
                     var candidate=WakePhrase.Normalize(settings[3]);
@@ -169,7 +170,7 @@ internal partial class SkyPanel : Window
     {
         try
         {
-            File.WriteAllLines("settings.txt.new",new[]{Hotkey.Text,Sensitivity.SelectedIndex.ToString(),Mode.SelectedIndex.ToString(),phrase});
+            File.WriteAllLines("settings.txt.new",new[]{Hotkey.Text,Sensitivity.SelectedIndex.ToString(),Mode.SelectedIndex==0?"direct":"keyboard",phrase});
             File.Move("settings.txt.new","settings.txt",true);
             return true;
         }
@@ -218,13 +219,13 @@ internal partial class SkyPanel : Window
         if(pending!=null || (listener!=null && testing)) return;
         using var request=pending=new CancellationTokenSource();
         string key=Hotkey.Text;
-        bool taskbar=Mode.SelectedIndex==0;
+        bool direct=Mode.SelectedIndex==0;
         Launch.IsEnabled=Mode.IsEnabled=Try.IsEnabled=false;
         Go.IsEnabled=listener!=null;
-        Hint.Text="等待 Skydive 收音…若已暂停，会先收起再打开。";
+        Hint.Text=direct?"直接唤起 Skydive，等待 Skydive 收音…":$"使用 {key} 唤醒，等待 Skydive 收音…";
         try
         {
-            var result=await Task.Run(()=>Shortcut.Wake(key,taskbar,request.Token));
+            var result=await Task.Run(()=>Shortcut.Wake(key,direct,request.Token));
             if(request.IsCancellationRequested) return;
             Hint.Text=DateTime.Now.ToString("HH:mm:ss")+"  "+result.message;
             if(result.ok) SystemSounds.Asterisk.Play();

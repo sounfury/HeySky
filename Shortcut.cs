@@ -6,20 +6,27 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Automation;
+
 using System.Windows.Input;
 using NAudio.CoreAudioApi;
 
 internal static class Shortcut
 {
-    internal static async Task<(bool ok, string message)> Wake(string shortcut, bool taskbar, CancellationToken token)
+    internal static async Task<(bool ok, string message)> Wake(string shortcut, bool direct, CancellationToken token)
     {
         int[] ids=Processes();
         if(ids.Length==0) return (false,"请先在 ChatGPT 中启动 Skydive。");
         if(Recording(ids)) return (false,"Skydive 已在收音，未重复唤醒。");
+        KeyGesture? gesture=null;
+        if(!direct)
+        {
+            gesture=(KeyGesture)new KeyGestureConverter().ConvertFromInvariantString(shortcut)!;
+            if(!await WaitForKeys(gesture,token)) return (false,"快捷键被占用，请松开冲突的键后再说一次。");
+            if(Recording(ids)) return (false,"Skydive 已在收音，未重复唤醒。");
+        }
         bool expanded=Expanded(ids);
         token.ThrowIfCancellationRequested();
-        string? error=taskbar ? ClickTaskbar(token) : Press(shortcut);
+        string? error=await Activate(ids,gesture,expanded,token);
         if(error!=null) return (false,error);
         // 暂停后窗口仍展开，第一次操作会将它收起。仅在确认已收起且仍未收音时再打开一次。
         bool reopened=false;
@@ -27,17 +34,19 @@ internal static class Shortcut
         {
             var elapsed=Stopwatch.StartNew();
             int hiddenCount=0;
-            int minimumDelay=taskbar ? (int)GetDoubleClickTime()+60 : 220;
+            const int minimumDelay=400;
             for(int i=0;i<35;i++)
             {
                 await Task.Delay(70,token);
                 if(Recording(ids)) return (true,"已确认 Skydive 正在使用麦克风。");
                 hiddenCount=Expanded(ids) ? 0 : hiddenCount+1;
                 if(hiddenCount<3 || elapsed.ElapsedMilliseconds<minimumDelay) continue;
+                if(gesture!=null && !await WaitForKeys(gesture,token))
+                    return (false,"已收起，快捷键正在使用。松开冲突键后再喊一次。");
                 if(!Processes().Intersect(ids).Any()) return (false,"Skydive 已退出，请重新启动。");
                 token.ThrowIfCancellationRequested();
                 if(Expanded(ids) || Recording(ids)) break;
-                error=taskbar ? ClickTaskbar(token) : Press(shortcut);
+                error=await Activate(ids,gesture,false,token);
                 if(error!=null) return (false,error);
                 reopened=true;
                 break;
@@ -48,10 +57,11 @@ internal static class Shortcut
             await Task.Delay(i<4 ? 100 : 250,token);
             if(Recording(ids)) return (true,reopened ? "已从暂停状态重新打开，确认 Skydive 正在收音。" : "已确认 Skydive 正在使用麦克风。");
         }
-        return (false,taskbar ? "未检测到 Skydive 收音。请切到「模拟按键」再试。" : "未检测到 Skydive 收音。请切到「任务栏图标」再试。");
+        if(Expanded(ids)) return (false,"Skydive 已展开，尚未检测到收音。请检查语音状态。");
+        return (false,direct ? "Skydive 没有开始收音，请检查应用是否就绪。" : $"快捷键 {shortcut} 未生效，请切换到「直接唤起」。");
     }
 
-    internal static bool CanLocateButton() => Locate(out _);
+    internal static bool CanLocateWindow() => FindTarget(Processes())!=IntPtr.Zero;
     internal static int ReadState()
     {
         var ids=Processes();
@@ -61,6 +71,24 @@ internal static class Shortcut
     }
 
     // ===== 私有方法 =====
+    private static async Task<string?> Activate(int[] ids,KeyGesture? gesture,bool expanded,CancellationToken token)
+    {
+        if(gesture!=null)
+        {
+            string? error=Press(gesture);
+            if(error!=null) return error;
+            // 快捷键被忽略时，仅在原窗口状态持续不变且未开始收音的情况下改用直接唤起。
+            for(int i=0;i<12;i++)
+            {
+                await Task.Delay(100,token);
+                if(Expanded(ids)!=expanded || Recording(ids)) return null;
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        if(Expanded(ids)!=expanded || Recording(ids)) return null;
+        return ToggleWindow(ids);
+    }
+
     private static int[] Processes()
     {
         var processes=Process.GetProcessesByName("Skydive");
@@ -106,100 +134,101 @@ internal static class Shortcut
         return false;
     }
 
-    private static bool Locate(out Point target)
+    // Skydive 自己的代理窗口接收 Windows 还原命令。仅向对应进程发送，不触碰前台程序。
+    private static IntPtr FindTarget(int[] ids)
     {
-        target=default;
-        var hwnd=FindWindow("Shell_TrayWnd",null);
-        if(hwnd==IntPtr.Zero) return false;
-        var bar=AutomationElement.FromHandle(hwnd);
-        var condition=new PropertyCondition(AutomationElement.ClassNameProperty,"Taskbar.TaskListButtonAutomationPeer");
-        AutomationElement? match=null;
-        foreach(AutomationElement item in bar.FindAll(TreeScope.Descendants,condition))
-        {
-            var info=item.Current;
-            if(!info.AutomationId.StartsWith("Appid: OpenAI.Skydive.",StringComparison.OrdinalIgnoreCase) || !info.IsEnabled || info.IsOffscreen) continue;
-            if(match!=null) return false;
-            match=item;
-        }
-        if(match==null) return false;
-        var rect=match.Current.BoundingRectangle;
-        if(rect.IsEmpty || rect.Width<6 || rect.Height<6) return false;
-        target=new Point{X=(int)(rect.Left+rect.Width/2),Y=(int)(rect.Top+rect.Height/2)};
-        return GetAncestor(WindowFromPhysicalPoint(target),2)==hwnd;
+        var target=IntPtr.Zero;
+        EnumWindows((window,_)=>{
+            if(!IsIconic(window)) return true;
+            GetWindowThreadProcessId(window,out int pid);
+            if(!ids.Contains(pid)) return true;
+            var name=new System.Text.StringBuilder(128);
+            GetClassName(window,name,name.Capacity);
+            if(!name.ToString().StartsWith("OpenAI.Skydive.Taskbar.",StringComparison.Ordinal)) return true;
+            target=window;
+            return false;
+        },IntPtr.Zero);
+        return target;
     }
 
-    private static bool Busy() => new[]{1,2,4,0x10,0x11,0x12,0x5b,0x5c}.Any(k=>GetAsyncKeyState(k)<0);
-
-    private static string? ClickTaskbar(CancellationToken token)
+    private static string? ToggleWindow(int[] ids)
     {
-        var context=SetThreadDpiAwarenessContext(new IntPtr(-4));
-        try
-        {
-            if(!Locate(out Point dest)) return "无法定位 Skydive 任务栏图标，请切换到模拟按键。";
-            if(!GetPhysicalCursorPos(out var origin) || Busy()) return "请松开鼠标和修饰键后再试。";
-            int x=GetSystemMetrics(76), y=GetSystemMetrics(77), w=GetSystemMetrics(78), h=GetSystemMetrics(79);
-            Input Move(Point pt) => new Input{X=(int)((pt.X-x+0.5)*65536/w),Y=(int)((pt.Y-y+0.5)*65536/h),MouseFlags=0xc001};
-            // 同一批输入里恢复指针位置，目标仍属于系统任务栏时才提交。
-            var batch=new[]{Move(dest),new Input{MouseFlags=2},new Input{MouseFlags=4},Move(origin)};
-            token.ThrowIfCancellationRequested();
-            if(GetAncestor(WindowFromPhysicalPoint(dest),2)!=FindWindow("Shell_TrayWnd",null)) return "任务栏被遮挡，已取消本次唤醒。";
-            return SendInput(4,batch,40)==4 ? null : "Windows 未能点击图标，请改用模拟按键。";
-        }
-        finally { if(context!=IntPtr.Zero) SetThreadDpiAwarenessContext(context); }
-    }
-
-    private static string? Press(string shortcut)
-    {
-        var gesture=(KeyGesture)new KeyGestureConverter().ConvertFromInvariantString(shortcut)!;
-        var keys=new List<int>();
-        if(gesture.Modifiers.HasFlag(ModifierKeys.Control)) keys.Add(0xA2);
-        if(gesture.Modifiers.HasFlag(ModifierKeys.Shift)) keys.Add(0xA0);
-        if(gesture.Modifiers.HasFlag(ModifierKeys.Alt)) keys.Add(0xA4);
-        keys.Add(KeyInterop.VirtualKeyFromKey(gesture.Key));
-        if(Busy() || GetAsyncKeyState(keys.Last())<0) return "请松开按键后再试。";
-        var down=new Stack<ushort>();
-        try
-        {
-            foreach(int key in keys)
-            {
-                ushort scan=(ushort)MapVirtualKey((uint)key,0);
-                if(scan==0 || SendInput(1,new[]{new Input{Type=1,Scan=scan,KeyFlags=8}},40)!=1) return "按键被系统拒绝，请改用任务栏图标。";
-                down.Push(scan);
-                Thread.Sleep(key==keys.Last()?100:30);
-            }
-        }
-        finally
-        {
-            while(down.TryPop(out var scan)) SendInput(1,new[]{new Input{Type=1,Scan=scan,KeyFlags=10}},40);
-        }
+        const int WmSysCommand=0x0112, ScRestore=0xF120;
+        var window=FindTarget(ids);
+        if(window==IntPtr.Zero) return "未找到 Skydive 窗口，请从 ChatGPT 打开一次 Skydive。";
+        GetWindowThreadProcessId(window,out int pid);
+        if(!ids.Contains(pid)) return "Skydive 窗口已更换，请重试。";
+        if(!PostMessage(window,WmSysCommand,(IntPtr)ScRestore,IntPtr.Zero))
+            return $"Windows 未能向 Skydive 发送指令（{Marshal.GetLastWin32Error()}）。";
         return null;
     }
 
-    [StructLayout(LayoutKind.Sequential)] private struct Point { internal int X,Y; }
+    private static bool Down(int key) => GetAsyncKeyState(key)<0;
+
+    private static bool Conflicts(KeyGesture gesture)
+    {
+        // 鼠标和普通移动键可以一直按住。只等待会改变组合键含义的按键。
+        return Down(0x5b) || Down(0x5c) || Down(KeyInterop.VirtualKeyFromKey(gesture.Key))
+            || (Down(0x11) && !gesture.Modifiers.HasFlag(ModifierKeys.Control))
+            || (Down(0x10) && !gesture.Modifiers.HasFlag(ModifierKeys.Shift))
+            || (Down(0x12) && !gesture.Modifiers.HasFlag(ModifierKeys.Alt));
+    }
+
+    private static async Task<bool> WaitForKeys(KeyGesture gesture,CancellationToken token)
+    {
+        long deadline=Environment.TickCount64+2200;
+        while(Conflicts(gesture))
+        {
+            if(Environment.TickCount64>=deadline) return false;
+            await Task.Delay(35,token);
+        }
+        return true;
+    }
+
+    private static string? Press(KeyGesture gesture)
+    {
+        if(Conflicts(gesture)) return "快捷键正在使用，请松开冲突键后重试。";
+        // Ctrl、Shift、Alt 可使用任一侧已按住的键。仅释放本次补按的键。
+        var keys=new List<int>(4);
+        if(gesture.Modifiers.HasFlag(ModifierKeys.Control) && !Down(0x11)) keys.Add(0xA2);
+        if(gesture.Modifiers.HasFlag(ModifierKeys.Shift) && !Down(0x10)) keys.Add(0xA0);
+        if(gesture.Modifiers.HasFlag(ModifierKeys.Alt) && !Down(0x12)) keys.Add(0xA4);
+        keys.Add(KeyInterop.VirtualKeyFromKey(gesture.Key));
+        var inputs=keys.Select(k=>new Input{Type=1,Scan=(ushort)MapVirtualKey((uint)k,0),KeyFlags=8}).ToArray();
+        if(inputs.Any(i=>i.Scan==0)) return "无法映射快捷键，请更换按键。";
+        int count=(int)SendInput((uint)inputs.Length,inputs,40);
+        bool released=true;
+        try
+        {
+            if(count!=inputs.Length) return "Windows 未完整发送快捷键，请检查前台程序权限。";
+            Thread.Sleep(45);
+        }
+        finally
+        {
+            for(int i=count-1;i>=0;i--)
+            {
+                var up=new[]{new Input{Type=1,Scan=inputs[i].Scan,KeyFlags=10}};
+                if(SendInput(1,up,40)!=1 && SendInput(1,up,40)!=1) released=false;
+            }
+        }
+        return released ? null : "系统未完整释放按键，请按下再松开该组合键。";
+    }
+
     [StructLayout(LayoutKind.Explicit,Size=40)]
     private struct Input
     {
         [FieldOffset(0)] internal uint Type;
-        [FieldOffset(8)] internal int X;
-        [FieldOffset(12)] internal int Y;
-        [FieldOffset(20)] internal uint MouseFlags;
         [FieldOffset(10)] internal ushort Scan;
         [FieldOffset(12)] internal uint KeyFlags;
     }
+    [DllImport("user32.dll",SetLastError=true)] private static extern bool PostMessage(IntPtr hwnd,int msg,IntPtr wp,IntPtr lp);
     private delegate bool WindowVisitor(IntPtr hwnd,IntPtr data);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor callback,IntPtr arg);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr hwnd,out int pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd,System.Text.StringBuilder name,int length);
-    [DllImport("user32.dll")] private static extern uint GetDoubleClickTime();
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern uint SendInput(uint count,Input[] inputs,int size);
     [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint vk,uint type);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern IntPtr FindWindow(string className,string? title);
-    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd,uint flag);
-    [DllImport("user32.dll")] private static extern IntPtr WindowFromPhysicalPoint(Point point);
-    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int id);
-    [DllImport("user32.dll")] private static extern bool GetPhysicalCursorPos(out Point pt);
-    [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
 }
