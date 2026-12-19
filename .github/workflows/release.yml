@@ -4,13 +4,22 @@ name: 发布 HeySky Windows 版
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已推送的版本标签，例如 v1.0.1
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -21,9 +30,14 @@ jobs:
       run:
         shell: pwsh
     steps:
+      - name: 校验版本标签
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw '需要 v1.2.3 格式的正式版本标签' }
+
       - name: 检出版本源码
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
       - name: 准备 .NET 8
@@ -33,14 +47,14 @@ jobs:
 
       - name: 编译 Windows x64 应用
         run: |
-          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $version = $env:RELEASE_TAG.Substring(1)
           dotnet publish HeySky.csproj --configuration Release --runtime win-x64 --self-contained false --output dist/HeySky "-p:Version=$version" -p:DebugType=None -p:DebugSymbols=false
           if ($LASTEXITCODE -ne 0) { throw '编译失败' }
           Copy-Item -LiteralPath LICENSE,使用说明.md -Destination dist/HeySky
 
       - name: 打包并检查压缩包
         run: |
-          $zip = "HeySky-$env:GITHUB_REF_NAME-win-x64.zip"
+          $zip = "HeySky-$env:RELEASE_TAG-win-x64.zip"
           Compress-Archive -LiteralPath dist/HeySky -DestinationPath $zip -CompressionLevel Optimal
           $check = Join-Path $env:RUNNER_TEMP 'verify/HeySky'
           Expand-Archive -LiteralPath $zip -DestinationPath (Split-Path $check)
@@ -63,7 +77,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
+          $tag = $env:RELEASE_TAG
           $releases = gh release list --limit 100 --json tagName,isDraft
           if ($LASTEXITCODE -ne 0) { throw '读取发布列表失败' }
           $existing = $releases | ConvertFrom-Json | Where-Object tagName -eq $tag
