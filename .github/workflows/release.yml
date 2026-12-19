@@ -1,0 +1,81 @@
+# 推送正式版本标签后，在 GitHub 的 Windows 环境中构建、验收并发布 HeySky。
+name: 发布 HeySky Windows 版
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: 检出版本源码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 准备 .NET 8
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: 编译 Windows x64 应用
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          dotnet publish HeySky.csproj --configuration Release --runtime win-x64 --self-contained false --output dist/HeySky "-p:Version=$version" -p:DebugType=None -p:DebugSymbols=false
+          if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+          Copy-Item -LiteralPath LICENSE,使用说明.md -Destination dist/HeySky
+
+      - name: 打包并检查压缩包
+        run: |
+          $zip = "HeySky-$env:GITHUB_REF_NAME-win-x64.zip"
+          Compress-Archive -LiteralPath dist/HeySky -DestinationPath $zip -CompressionLevel Optimal
+          $check = Join-Path $env:RUNNER_TEMP 'verify/HeySky'
+          Expand-Archive -LiteralPath $zip -DestinationPath (Split-Path $check)
+          $required = @('HeySky.exe','HeySky.dll','HeySky.runtimeconfig.json','HeySky.deps.json','LICENSE','使用说明.md')
+          $required += Get-ChildItem lib/*.dll | ForEach-Object { $_.Name }
+          $required += Get-ChildItem model,licenses -File | ForEach-Object { "$($_.Directory.Name)/$($_.Name)" }
+          foreach ($file in $required) {
+            $path = Join-Path $check $file
+            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+              throw "发布包缺少文件 $file"
+            }
+          }
+          if (Get-ChildItem $check -Recurse -File -Include settings.txt,*.wav,*.tmp,*.pdb) { throw '发布包包含本地文件' }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "SHA-256  $hash" >> $env:GITHUB_STEP_SUMMARY
+          "PACKAGE=$zip" >> $env:GITHUB_ENV
+
+      - name: 发布到 GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $releases = gh release list --limit 100 --json tagName,isDraft
+          if ($LASTEXITCODE -ne 0) { throw '读取发布列表失败' }
+          $existing = $releases | ConvertFrom-Json | Where-Object tagName -eq $tag
+          if ($existing -and !$existing.isDraft) { throw '该版本已经公开发布，请使用新标签' }
+          if (!$existing) {
+            gh release create $tag --verify-tag --draft --title "HeySky $tag" --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw '创建发布草稿失败' }
+          }
+          gh release upload $tag $env:PACKAGE --clobber
+          if ($LASTEXITCODE -ne 0) { throw '上传失败，已保留草稿供重跑' }
+          $remote = gh release view $tag --json assets --jq '.assets[].digest'
+          $digest = 'sha256:' + (Get-FileHash $env:PACKAGE -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($LASTEXITCODE -ne 0 -or $digest -notin @($remote)) { throw '远端附件校验失败' }
+          gh release edit $tag --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw '发布失败' }
